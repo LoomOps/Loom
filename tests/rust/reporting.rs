@@ -21,6 +21,16 @@ fn data() -> Value {
     json!({"inputs":[],"members":[{"id":"e1","split":"train","source":"demo0"}],"count":1,"split_counts":{"train":1},"invalid_values":0})
 }
 #[test]
+fn reporting_result_get_distinguishes_unknown_revision_from_storage_failure() {
+    let mut f = Fixture::new();
+    let error = f
+        .call("results", "get", json!({"id":"missing-artifact","revision":2}))
+        .unwrap_err();
+    assert_eq!(error.code, "artifact");
+    assert_eq!(error.status, 404);
+}
+
+#[test]
 fn reporting_input_capacity_checks_the_accepted_membership_count() {
     let mut f = Fixture::new();
     let contract = builtin(&mut f, "loom.report.dataset");

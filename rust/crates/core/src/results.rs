@@ -285,11 +285,15 @@ impl Application {
                     .as_str()
                     .ok_or_else(|| Error::input("Entity ID required"))?;
                 let rev = args["revision"].as_i64().unwrap_or(1);
-                let text: String = self.db.query_row(
-                    "SELECT manifest FROM all_entity_revisions WHERE id=? AND revision=?",
-                    params![id, rev],
-                    |r| r.get(0),
-                )?;
+                let (text, owner): (String, String) = self
+                    .db
+                    .query_row(
+                        "SELECT manifest,owner FROM all_entity_revisions WHERE id=? AND revision=?",
+                        params![id, rev],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?
+                    .ok_or_else(|| Error::new("artifact", "Artifact revision not found", 404))?;
                 let mut value: Value = serde_json::from_str(&text)?;
                 self.attach_output_edit(&mut value, id)?;
                 self.attach_policy_checkpoints(&mut value, id, Some(rev))?;
@@ -351,11 +355,6 @@ impl Application {
                     crate::dataset_organization::attach_context(self, &mut value)?;
                     crate::dataset_organization::attach(self, &mut value)?;
                 }
-                let owner: String = self.db.query_row(
-                    "SELECT owner FROM all_entity_revisions WHERE id=? AND revision=?",
-                    params![id, rev],
-                    |r| r.get(0),
-                )?;
                 self.decorate_owner("entity", id, &owner, value)
             }
             "history" => {
