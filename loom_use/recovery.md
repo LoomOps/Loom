@@ -11,6 +11,12 @@ On failure, the Job reserves its existing position in the execution lane for 15 
 
 If no agent arrives or the limit is reached, defer the failed Job and its dependents while independent work proceeds. recovery.defer explicitly releases the reservation. A later reactivate assigns a new queue position without resetting recovery rounds. Never give another Job overlapping GPU ownership while the original process has not returned.
 
+When `jobs.queue` supplies `attention_entries`, check it for deferred Units and
+publication failures that need review. They do not occupy an execution slot.
+An empty execution queue can coexist with unresolved outcomes. For a closed
+managed Job, inspect the exact Attempt and diagnostics before deciding whether
+a new publication Unit is needed.
+
 ## Recover execution after a startup failure
 
 1. Read the exact failed Unit and Attempt, including the failed stage, exit code,

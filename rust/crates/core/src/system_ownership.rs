@@ -86,7 +86,7 @@ impl Application {
     }
     pub(crate) fn dashboard_queue_with_detail(&self, compact: bool) -> Result<Value> {
         let mut queue = self.queue_snapshot(false, compact)?;
-        for key in ["entries", "logical_entries"] {
+        for key in ["entries", "logical_entries", "attention_entries"] {
             if let Some(entries) = queue[key].as_array_mut() {
                 let mut visible = Vec::with_capacity(entries.len());
                 for entry in std::mem::take(entries) {

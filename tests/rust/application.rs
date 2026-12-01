@@ -2413,7 +2413,8 @@ fn permanent_publication_error_keeps_the_unit_out_of_execution_after_recovery_ex
         .unwrap();
     // Queue and detail already agree before a worker persists the expired reservation.
     let queue = f.app.queue().unwrap();
-    let unit = &queue["unit_entries"][0];
+    assert_eq!(queue["unit_entries"], json!([]));
+    let unit = &queue["attention_entries"][0];
     assert_eq!(unit["id"], id);
     assert_eq!(unit["reason"], "recovery_deferred");
     assert_eq!(unit["eligible"], false);
@@ -3792,6 +3793,31 @@ fn cancellation_closes_failed_recovery_and_cannot_leave_a_ghost_queue_reservatio
         .is_err());
     assert_eq!(f.count("attempts"), 1);
 }
+#[test]
+fn broad_job_list_uses_the_bounded_read_lane_for_http_and_mcp() {
+    let mut request = http::HttpRequest {
+        method: "GET".into(),
+        path: "/api/jobs?limit=1".into(),
+        headers: Default::default(),
+        peer: "127.0.0.1".into(),
+        dev: true,
+        body: Value::Null,
+    };
+    assert!(http::is_heavy_read(&request));
+    request.path = "/api/status".into();
+    assert!(!http::is_heavy_read(&request));
+    request.method = "POST".into();
+    request.path = "/api/actions".into();
+    request.body = json!({"group":"jobs","action":"list","arguments":{"limit":1}});
+    assert!(http::is_heavy_read(&request));
+    request.path = "/mcp".into();
+    request.body =
+        json!({"method":"tools/call","params":{"name":"jobs","arguments":{"action":"list"}}});
+    assert!(http::is_heavy_read(&request));
+    request.body["params"]["arguments"]["action"] = json!("get");
+    assert!(!http::is_heavy_read(&request));
+}
+
 #[test]
 fn a_read_snapshot_cannot_be_reused_as_a_mutation_authority() {
     let mut f = Fixture::new();
@@ -5855,6 +5881,17 @@ fn dashboard_keeps_frozen_consolidation_and_does_not_hide_a_new_source_attempt()
             [&root],
         )
         .unwrap();
+    let listing = f.call("jobs", "list", json!({})).unwrap();
+    assert_eq!(listing.as_array().unwrap().len(), 1);
+    assert_eq!(listing[0]["id"], root);
+    let listing = f
+        .call("jobs", "list", json!({"include_consolidated":true}))
+        .unwrap();
+    assert!(listing
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|j| j["id"] == source));
     let catalog = f.app.dashboard_catalog().unwrap();
     let child = catalog["entities"]
         .as_array()
@@ -5967,6 +6004,12 @@ fn dashboard_keeps_frozen_consolidation_and_does_not_hide_a_new_source_attempt()
             [],
         )
         .unwrap();
+    let listing = f.call("jobs", "list", json!({})).unwrap();
+    assert!(listing
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|j| j["id"] == source));
     let next=f.call("jobs","submit",json!({"key":"reuse-new-source-attempt","kind":"cpu.smoke","owner":"owner","notify":"owner","params":{"seconds":0,"fail":false},"consolidates":[source]})).unwrap();
     assert_ne!(next["id"], root);
 }
@@ -7152,4 +7195,117 @@ fn open_plan_preserves_done_nodes_and_rejects_cycles_and_broken_publication() {
     );
     assert_eq!(f.count("attempts"), 1);
     assert_eq!(f.count("events"), 1);
+}
+
+#[test]
+fn exhausted_same_attempt_publication_retry_settles_parent() {
+    let mut f = Fixture::new();
+    let task = f.call("results", "register_scenario",
+        json!({"key":"audit-recovery-task","definition":{"label":"Publication recovery audit"}})).unwrap();
+    let job = f.call("jobs", "submit_research", json!({"key":"publication-retry-audit","owner":"owner","notify":"owner",
+        "scenario_ref":{"id":task["id"],"revision":1},
+        "outcome":{"goal":"Publish observation","deliverables":[{"alias":"dataset","kind":"dataset","from":{"unit":"generate","entity":"dataset"}}]},
+        "plan":{"sealed":false,"units":[{"id":"run","label":"Run",
+            "execution":{"kind":"cpu.smoke","params":{"seconds":0,"fail":false}}},{"id":"generate","label":"Generate","depends_on":["run"]}]}})).unwrap();
+    let unit = &job["units"]["run"];
+    let run = f.app.next_work(&Default::default()).unwrap().unwrap();
+    assert_eq!(run.job, unit.as_str().unwrap());
+    f.app
+        .stage_returned(&run, 0, json!({"returned":true}))
+        .unwrap();
+    for round in 0..=3 {
+        if round > 0 {
+            let claim = f.call("recovery", "claim", json!({"id":unit})).unwrap();
+            f.call(
+                "recovery",
+                "resume",
+                json!({"id":unit,"lease":claim["lease"]}),
+            )
+            .unwrap();
+        }
+        let work = f.app.next_work(&Default::default()).unwrap().unwrap();
+        assert!(work.publication);
+        assert_eq!(work.attempt, run.attempt);
+        assert_eq!(
+            f.app.publish_work(&work, json!({})).unwrap_err().code,
+            "manifest"
+        );
+    }
+    let detail = f.call("units", "get", json!({"id":unit})).unwrap();
+    assert_eq!(detail["recovery"]["state"], "exhausted");
+    assert_eq!(detail["recovery"]["rounds"], 3);
+    let parent = f.call("jobs", "get", json!({"id":job["id"]})).unwrap();
+    let queue = f.app.queue().unwrap();
+    assert_eq!(queue["job_entries"], json!([]));
+    assert_eq!(f.count("attempts"), 1);
+    assert_eq!(parent["state"], "failed");
+}
+
+#[test]
+fn closed_parent_has_no_actionable_child_publication() {
+    let mut f = Fixture::new();
+    let task = f
+        .call(
+            "results",
+            "register_scenario",
+            json!({"key":"audit-two-units","definition":{"label":"Publication closure audit"}}),
+        )
+        .unwrap();
+    let smoke = json!({"kind":"cpu.smoke","params":{"seconds":0,"fail":false}});
+    let job = f.call("jobs", "submit_research", json!({"key":"closed-parent-audit","owner":"owner","notify":"owner",
+        "scenario_ref":{"id":task["id"],"revision":1},
+        "outcome":{"goal":"Verify synthetic data","deliverables":[{"alias":"dataset","kind":"dataset","from":{"unit":"generate","entity":"dataset"}}]},
+        "plan":{"sealed":false,"units":[{"id":"first","label":"First","execution":smoke},
+            {"id":"second","label":"Second","execution":smoke},
+            {"id":"generate","label":"Generate","depends_on":["first","second"]}]}})).unwrap();
+    let first = f.app.next_work(&Default::default()).unwrap().unwrap();
+    f.app
+        .stage_returned(&first, 0, json!({"returned":true}))
+        .unwrap();
+    let publication = f.app.next_work(&Default::default()).unwrap().unwrap();
+    assert!(publication.publication && publication.job == first.job);
+    assert_eq!(
+        f.app
+            .publish_work(&publication, json!({}))
+            .unwrap_err()
+            .code,
+        "manifest"
+    );
+    f.call("recovery", "defer", json!({"id":first.job}))
+        .unwrap();
+    let second = f.app.next_work(&Default::default()).unwrap().unwrap();
+    assert_ne!(first.job, second.job);
+    f.app
+        .db
+        .execute(
+            "INSERT INTO recovery(job,state,rounds,updated) VALUES(?,'executing',3,0)",
+            [&second.job],
+        )
+        .unwrap();
+    f.app
+        .stage_returned(&second, 1, json!({"returned":true}))
+        .unwrap();
+    let parent = f.call("jobs", "get", json!({"id":job["id"]})).unwrap();
+    assert_eq!(parent["state"], "failed");
+    let reactivate = f
+        .call("recovery", "reactivate", json!({"id":first.job}))
+        .unwrap_err();
+    assert_eq!(reactivate.code, "plan_closed");
+    let queue = f.app.queue().unwrap();
+    assert_eq!(queue["unit_entries"], json!([]));
+    assert_eq!(queue["attention_entries"], json!([]));
+    let closed = f.call("units", "get", json!({"id":first.job})).unwrap();
+    assert_eq!(closed["recovery"]["state"], "closed");
+    assert_eq!(closed["state"], "result_failed");
+    assert_eq!(closed["attempt"], first.attempt);
+    assert_eq!(closed["result"]["publication_error"]["code"], "manifest");
+    assert_eq!(f.count("result_outbox"), 0);
+    let reindex = f
+        .call(
+            "results",
+            "reindex",
+            json!({"id":first.job,"attempt":first.attempt}),
+        )
+        .unwrap_err();
+    assert_eq!(reindex.code, "plan_closed");
 }

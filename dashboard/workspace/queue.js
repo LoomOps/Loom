@@ -6,6 +6,7 @@ const loomQueueEntries = () => {
   return [...(queue.entries||[]),...(queue.logical_entries||[]).filter(row=>row.entry_type==='job'||!row.executions?.length)];
 };
 const loomQueueEntry = id => loomQueueEntries().find(row => row.id === id);
+const loomAttentionEntry = id => catalogData.queue?.attention_entries?.find(row => row.id === id);
 function loomForecastFinish(forecast) {
   if (forecast?.status === 'measuring') return '측정 중';
   if (!forecast) return '<span class="pa-subtle">미지원</span>';
@@ -51,7 +52,7 @@ function loomQueueReason(row) {
   const reason=({awaiting_runtime_binding:'Runtime 연결 대기',awaiting_plan:'실행 계획 확정 대기',awaiting_deliverables:'산출물 검증 대기',queue_paused:'운영자가 큐를 일시 중단함',ready:'실행 가능',held:'보류됨',executing:'실행 중',finalizing:'결과 처리 중',dependencies:'선행 결과 대기',
     resource_busy:'실행 슬롯 대기',retry_delay:'재시도 대기',recovery_reservation:'앞선 Job 복구 대기',recovery_waiting:'복구 응답 대기',
     output_edit_reserved:'산출물 수정 점유 대기',output_edit_base_changed:'산출물 기준 버전 변경',
-    recovery_claimed:'복구 담당자 지정됨',recovery_deferred:'복구 보류',recovery_exhausted:'복구 횟수 소진',recovery_required:'내부 실행 복구 필요'})[row.reason] || row.reason;
+    recovery_claimed:'복구 담당자 지정됨',recovery_deferred:'복구 보류',recovery_exhausted:'복구 횟수 소진',recovery_closed:'복구 종료',recovery_required:'내부 실행 복구 필요'})[row.reason] || row.reason;
   if(row.state==='result_failed')return reason&&row.reason!=='ready'?'결과 처리 실패 · '+reason:'결과 처리 실패';
   return reason;
 }
@@ -156,7 +157,7 @@ queueState=function(entity){
 };
 const loomQueuePanelBefore=loomJobPanel;
 loomJobPanel=function(job,entry){
- const body=loomQueuePanelBefore(job,entry),q=loomQueueEntry(job.id);
+ const body=loomQueuePanelBefore(job,entry),q=loomQueueEntry(job.id)||loomAttentionEntry(job.id);
  const history=entry?.data?.queue_history||[];
  return (q?panel('Queue', '<p>'+loomQueuePosition(q)+'</p>'+loomQueueControls(job.id)+loomQueueNoticeMarkup()):'')+body
    +(history.length?panel('순서·보류 이력',catTable(['시각','사용자','변경','사유'],history.slice(-30).reverse().map(h=>[new Date(h.recorded*1000).toLocaleString(),h.actor,h.action,h.reason||'—'].map(esc)))):'');
@@ -170,6 +171,7 @@ function loomCurrentQueuePanel(rows,table){
    loom_queue_shared:true,properties:{state:q.state,owner:q.owner}
   };
   const jobs=(queue?.job_entries||[]).map(record).sort(loomQueueCompare),units=queue?.unit_entries||[];
+  const attention=queue?.attention_entries||[];
   const body=units.map(unit=>{
    const active=['preparing','running'].includes(unit.state)
      ?(unit.progress?.steps||[]).filter(step=>step.state==='running').map(step=>esc(step.label)).join(' · '):'';
@@ -179,7 +181,10 @@ function loomCurrentQueuePanel(rows,table){
      '<div class="pa-forecast">'+(unit.state==='running'?loomForecastFinish(unit.forecast):'—')+'</div>'];
   });
   return panel('Job Queue'+(queue?' · '+jobs.length:''),notice+(jobs.length?table(jobs,true):queue?'<div class="pa-empty">대기 또는 실행 중인 Job이 없습니다.</div>':''))
-    +panel('Unit Queue'+(queue?' · '+units.length:''),body.length?'<div class="pa-queue-table pa-unit-work-queue">'+catTable(['Unit','상태','자원','진행','완료 예정'],body)+'</div>':queue?'<div class="pa-empty">대기 또는 실행 중인 Unit이 없습니다.</div>':'');
+    +panel('Unit Queue'+(queue?' · '+units.length:''),body.length?'<div class="pa-queue-table pa-unit-work-queue">'+catTable(['Unit','상태','자원','진행','완료 예정'],body)+'</div>':queue?'<div class="pa-empty">대기 또는 실행 중인 Unit이 없습니다.</div>':'')
+    +(attention.length?panel('복구 필요 · '+attention.length,catTable(['작업','상태'],attention.map(item=>[
+      catLink(item.id,item.unit?.label||item.label||item.id),esc(loomQueueReason(item))
+    ]))):'');
  }
  if(waiting)return panel('현재 큐',loomHomeStatus('queue'));
  if(catalogData.capabilities?.live_queue){

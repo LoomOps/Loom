@@ -4744,6 +4744,7 @@ const loomQueueEntries = () =&gt; {
   return [...(queue.entries||[]),...(queue.logical_entries||[]).filter(row=&gt;row.entry_type===&#x27;job&#x27;||!row.executions?.length)];
 };
 const loomQueueEntry = id =&gt; loomQueueEntries().find(row =&gt; row.id === id);
+const loomAttentionEntry = id =&gt; catalogData.queue?.attention_entries?.find(row =&gt; row.id === id);
 function loomForecastFinish(forecast) {
   if (forecast?.status === &#x27;measuring&#x27;) return &#x27;측정 중&#x27;;
   if (!forecast) return &#x27;&lt;span class=&quot;pa-subtle&quot;&gt;미지원&lt;/span&gt;&#x27;;
@@ -4789,7 +4790,7 @@ function loomQueueReason(row) {
   const reason=({awaiting_runtime_binding:&#x27;Runtime 연결 대기&#x27;,awaiting_plan:&#x27;실행 계획 확정 대기&#x27;,awaiting_deliverables:&#x27;산출물 검증 대기&#x27;,queue_paused:&#x27;운영자가 큐를 일시 중단함&#x27;,ready:&#x27;실행 가능&#x27;,held:&#x27;보류됨&#x27;,executing:&#x27;실행 중&#x27;,finalizing:&#x27;결과 처리 중&#x27;,dependencies:&#x27;선행 결과 대기&#x27;,
     resource_busy:&#x27;실행 슬롯 대기&#x27;,retry_delay:&#x27;재시도 대기&#x27;,recovery_reservation:&#x27;앞선 Job 복구 대기&#x27;,recovery_waiting:&#x27;복구 응답 대기&#x27;,
     output_edit_reserved:&#x27;산출물 수정 점유 대기&#x27;,output_edit_base_changed:&#x27;산출물 기준 버전 변경&#x27;,
-    recovery_claimed:&#x27;복구 담당자 지정됨&#x27;,recovery_deferred:&#x27;복구 보류&#x27;,recovery_exhausted:&#x27;복구 횟수 소진&#x27;,recovery_required:&#x27;내부 실행 복구 필요&#x27;})[row.reason] || row.reason;
+    recovery_claimed:&#x27;복구 담당자 지정됨&#x27;,recovery_deferred:&#x27;복구 보류&#x27;,recovery_exhausted:&#x27;복구 횟수 소진&#x27;,recovery_closed:&#x27;복구 종료&#x27;,recovery_required:&#x27;내부 실행 복구 필요&#x27;})[row.reason] || row.reason;
   if(row.state===&#x27;result_failed&#x27;)return reason&amp;&amp;row.reason!==&#x27;ready&#x27;?&#x27;결과 처리 실패 · &#x27;+reason:&#x27;결과 처리 실패&#x27;;
   return reason;
 }
@@ -4894,7 +4895,7 @@ queueState=function(entity){
 };
 const loomQueuePanelBefore=loomJobPanel;
 loomJobPanel=function(job,entry){
- const body=loomQueuePanelBefore(job,entry),q=loomQueueEntry(job.id);
+ const body=loomQueuePanelBefore(job,entry),q=loomQueueEntry(job.id)||loomAttentionEntry(job.id);
  const history=entry?.data?.queue_history||[];
  return (q?panel(&#x27;Queue&#x27;, &#x27;&lt;p&gt;&#x27;+loomQueuePosition(q)+&#x27;&lt;/p&gt;&#x27;+loomQueueControls(job.id)+loomQueueNoticeMarkup()):&#x27;&#x27;)+body
    +(history.length?panel(&#x27;순서·보류 이력&#x27;,catTable([&#x27;시각&#x27;,&#x27;사용자&#x27;,&#x27;변경&#x27;,&#x27;사유&#x27;],history.slice(-30).reverse().map(h=&gt;[new Date(h.recorded*1000).toLocaleString(),h.actor,h.action,h.reason||&#x27;—&#x27;].map(esc)))):&#x27;&#x27;);
@@ -4908,6 +4909,7 @@ function loomCurrentQueuePanel(rows,table){
    loom_queue_shared:true,properties:{state:q.state,owner:q.owner}
   };
   const jobs=(queue?.job_entries||[]).map(record).sort(loomQueueCompare),units=queue?.unit_entries||[];
+  const attention=queue?.attention_entries||[];
   const body=units.map(unit=&gt;{
    const active=[&#x27;preparing&#x27;,&#x27;running&#x27;].includes(unit.state)
      ?(unit.progress?.steps||[]).filter(step=&gt;step.state===&#x27;running&#x27;).map(step=&gt;esc(step.label)).join(&#x27; · &#x27;):&#x27;&#x27;;
@@ -4917,7 +4919,10 @@ function loomCurrentQueuePanel(rows,table){
      &#x27;&lt;div class=&quot;pa-forecast&quot;&gt;&#x27;+(unit.state===&#x27;running&#x27;?loomForecastFinish(unit.forecast):&#x27;—&#x27;)+&#x27;&lt;/div&gt;&#x27;];
   });
   return panel(&#x27;Job Queue&#x27;+(queue?&#x27; · &#x27;+jobs.length:&#x27;&#x27;),notice+(jobs.length?table(jobs,true):queue?&#x27;&lt;div class=&quot;pa-empty&quot;&gt;대기 또는 실행 중인 Job이 없습니다.&lt;/div&gt;&#x27;:&#x27;&#x27;))
-    +panel(&#x27;Unit Queue&#x27;+(queue?&#x27; · &#x27;+units.length:&#x27;&#x27;),body.length?&#x27;&lt;div class=&quot;pa-queue-table pa-unit-work-queue&quot;&gt;&#x27;+catTable([&#x27;Unit&#x27;,&#x27;상태&#x27;,&#x27;자원&#x27;,&#x27;진행&#x27;,&#x27;완료 예정&#x27;],body)+&#x27;&lt;/div&gt;&#x27;:queue?&#x27;&lt;div class=&quot;pa-empty&quot;&gt;대기 또는 실행 중인 Unit이 없습니다.&lt;/div&gt;&#x27;:&#x27;&#x27;);
+    +panel(&#x27;Unit Queue&#x27;+(queue?&#x27; · &#x27;+units.length:&#x27;&#x27;),body.length?&#x27;&lt;div class=&quot;pa-queue-table pa-unit-work-queue&quot;&gt;&#x27;+catTable([&#x27;Unit&#x27;,&#x27;상태&#x27;,&#x27;자원&#x27;,&#x27;진행&#x27;,&#x27;완료 예정&#x27;],body)+&#x27;&lt;/div&gt;&#x27;:queue?&#x27;&lt;div class=&quot;pa-empty&quot;&gt;대기 또는 실행 중인 Unit이 없습니다.&lt;/div&gt;&#x27;:&#x27;&#x27;)
+    +(attention.length?panel(&#x27;복구 필요 · &#x27;+attention.length,catTable([&#x27;작업&#x27;,&#x27;상태&#x27;],attention.map(item=&gt;[
+      catLink(item.id,item.unit?.label||item.label||item.id),esc(loomQueueReason(item))
+    ]))):&#x27;&#x27;);
  }
  if(waiting)return panel(&#x27;현재 큐&#x27;,loomHomeStatus(&#x27;queue&#x27;));
  if(catalogData.capabilities?.live_queue){

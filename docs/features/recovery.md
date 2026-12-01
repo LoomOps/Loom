@@ -10,6 +10,10 @@ actions target the execution ID and reject a logical Job ID with 409
 clients that reconcile definite rejection separately from an unconfirmed reply.
 Queue and Unit detail reads show expired recovery reservations as deferred.
 Failed Units remain ineligible for execution when their reservations expire.
+Open deferred incidents and publication failures without an active reservation
+are returned in `attention_entries` separately from executable queue entries.
+A terminal managed Job releases its remaining recovery leases and publication
+outbox rows. Exact member readbacks retain failure and Attempt receipts.
 Unit Queue projects recovery state and started rounds alongside the actual
 execution phase. Claimed and pending recovery are distinct from an executing
 round. An optional `recovery.resume` preview validates the same lease, budget

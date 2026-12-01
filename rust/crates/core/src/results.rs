@@ -370,10 +370,12 @@ impl Application {
                 let id = args["id"]
                     .as_str()
                     .ok_or_else(|| Error::input("Job ID required"))?;
-                let record = jobs::load(&self.db, id)?;
                 let attempt = args["attempt"]
                     .as_str()
                     .ok_or_else(|| Error::input("Attempt required"))?;
+                let tx = self.transaction()?;
+                active(&tx)?;
+                let record = jobs::load(&tx, id)?;
                 require(
                     record
                         .aggregate
@@ -389,8 +391,21 @@ impl Application {
                     "Only current returned results may be reindexed",
                     409,
                 )?;
-                let tx = self.transaction()?;
-                active(&tx)?;
+                if record.aggregate.state == JobState::ResultFailed {
+                    let closed: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM execution_memberships n JOIN job_workflows w ON w.id=n.root
+                         WHERE n.job=? AND json_type(w.request,'$.plan_revision')='integer'
+                         AND (w.state IN ('complete','cancelled','failed') OR json_extract(w.request,'$.cancel_requested')=1))",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    require(
+                        !closed,
+                        "plan_closed",
+                        "Outcome is closing or terminal",
+                        409,
+                    )?;
+                }
                 tx.execute(
                     "UPDATE jobs SET state='processing' WHERE id=? AND attempt=?",
                     params![id, attempt],
@@ -1051,6 +1066,9 @@ impl Application {
                 "DELETE FROM result_outbox WHERE job=? AND attempt=?",
                 params![job, attempt],
             )?;
+            if let Some(effect) = effect {
+                crate::execution::complete_publication(&tx, job, effect)?;
+            }
             tx.commit()?;
             return Ok(json!({"id":job,"state":"cancelled"}));
         }

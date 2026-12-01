@@ -24,7 +24,11 @@ fn data() -> Value {
 fn reporting_result_get_distinguishes_unknown_revision_from_storage_failure() {
     let mut f = Fixture::new();
     let error = f
-        .call("results", "get", json!({"id":"missing-artifact","revision":2}))
+        .call(
+            "results",
+            "get",
+            json!({"id":"missing-artifact","revision":2}),
+        )
         .unwrap_err();
     assert_eq!(error.code, "artifact");
     assert_eq!(error.status, 404);
@@ -47,12 +51,101 @@ fn reporting_input_capacity_checks_the_accepted_membership_count() {
     spec["params"]["parent_dataset"] = json!({"artifact":{"id":"parent","revision":1}});
     let error = reporting::validate_input_capacity(&f.app.db, &spec).unwrap_err();
     assert_eq!(error.code, "report_contract");
-    assert!(
-        error
-            .message
-            .contains("at most 64 input relations; this Unit resolves 65")
-    );
+    assert!(error
+        .message
+        .contains("at most 64 input relations; this Unit resolves 65"));
 }
+
+#[test]
+fn policy_reporting_rejects_unpublishable_training_contract_before_execution() {
+    let mut f = Fixture::new();
+    let policy = builtin(&mut f, "loom.report.policy");
+    let mut invalid = policy["definition"].clone();
+    let training = invalid["requirements"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|requirement| requirement["id"] == "training")
+        .unwrap();
+    training["definitions"] = json!([]);
+    let unpinned = invalid.clone();
+    let training = invalid["requirements"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|requirement| requirement["id"] == "training")
+        .unwrap();
+    training["schema"]["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("definition_ref");
+    training["schema"]["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|name| name != "definition_ref");
+
+    for (definition, expected) in [
+        (&invalid, "prohibits required field definition_ref"),
+        (&unpinned, "requires an exact metric definition"),
+    ] {
+        let error = f
+            .call(
+                "results",
+                "validate_report_contract",
+                json!({"definition":definition}),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "report_contract");
+        assert!(error.message.contains(expected), "{}", error.message);
+    }
+
+    let mut spec = json!({"profile":{
+        "reporting_policy":reporting::POLICY,"outputs":{"policy":"model"},
+        "reporting_pins":{"output:policy":policy}
+    }});
+    assert!(reporting::validate_new_admission(&spec).is_ok());
+    // Previously registered and pinned contracts can still be read exactly,
+    // but cannot admit new executions when no compliant report is possible.
+    let id = "fixture.legacy-training";
+    let mut legacy = spec["profile"]["reporting_pins"]["output:policy"].clone();
+    legacy["id"] = json!(id);
+    legacy["definition"] = invalid;
+    f.app
+        .db
+        .execute(
+            "INSERT INTO catalog_sources VALUES('report_contract',?,?)",
+            rusqlite::params![
+                json!({"id":id,"revision":1}).to_string(),
+                legacy.to_string()
+            ],
+        )
+        .unwrap();
+    let stored = f
+        .call(
+            "results",
+            "get_report_contract",
+            json!({"id":id,"revision":1}),
+        )
+        .unwrap();
+    assert_eq!(reporting::reference(&stored), reporting::reference(&legacy));
+    assert_eq!(stored["definition"], legacy["definition"]);
+    let mut profile = json!({"outputs":{"policy":"model"},"reporting":{
+        "contracts":{"output:policy":reporting::reference(&stored)},
+        "capabilities":["instructions","policy_inputs","learning_series"]
+    }});
+    let error = reporting::bind_profile(&f.app.db, &mut profile).unwrap_err();
+    assert_eq!(error.code, "report_contract");
+    assert!(error
+        .message
+        .contains("prohibits required field definition_ref"));
+    spec["profile"]["reporting_pins"]["output:policy"] = stored;
+    let error = reporting::validate_new_admission(&spec).unwrap_err();
+    assert_eq!(error.code, "report_contract");
+    assert!(error
+        .message
+        .contains("prohibits required field definition_ref"));
+}
+
 fn fixture_report(
     f: &mut Fixture,
     contract: &Value,

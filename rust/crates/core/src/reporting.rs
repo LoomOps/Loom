@@ -418,7 +418,13 @@ fn validate_definition(db: &Connection, value: &Value) -> Result<Value> {
             )?;
         }
         for pin in &r.definitions {
-            resolve(db, "report_definition", pin)?;
+            let definition = resolve(db, "report_definition", pin)?;
+            if r.role == "learning_series" {
+                check(
+                    definition["definition"]["kind"] == "metric",
+                    format!("Report {} must pin metric definitions", r.id),
+                )?;
+            }
         }
         requirements.insert(r.id.clone(), r.clone());
     }
@@ -465,6 +471,9 @@ fn validate_definition(db: &Connection, value: &Value) -> Result<Value> {
         !requirements.is_empty(),
         "An analysis contract needs effective coverage",
     )?;
+    for requirement in requirements.values() {
+        validate_requirement_shape(requirement)?;
+    }
     // Retain inherited exclusion proofs: a derived revision cannot launder its base's decisions.
     let mut inherited = if let Some(base) = &d.base_ref {
         resolve(db, "report_contract", base)?["definition"]["resolved_adaptations"]
@@ -644,6 +653,56 @@ fn extensible_shape(value: &Value) -> Value {
         _ => value.clone(),
     }
 }
+fn common_report_schema(role: &str) -> Option<&'static Value> {
+    static SCHEMAS: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
+    SCHEMAS
+        .get_or_init(|| {
+            let mut schemas = BTreeMap::new();
+            for requirement in builtins("report_contract").iter().flat_map(effective) {
+                schemas
+                    .entry(requirement.role)
+                    .or_insert_with(|| extensible_shape(&requirement.schema));
+            }
+            schemas
+        })
+        .get(role)
+}
+
+fn validate_requirement_shape(requirement: &Requirement) -> Result<()> {
+    if let Some(common) = common_report_schema(&requirement.role) {
+        let schema = &requirement.schema;
+        for field in common["required"].as_array().into_iter().flatten() {
+            let name = field.as_str().expect("built-in report field");
+            let declared = schema["properties"].get(name);
+            if declared == Some(&Value::Bool(false))
+                || (declared.is_none()
+                    && schema["additionalProperties"] == false
+                    && !schema["patternProperties"]
+                        .as_object()
+                        .is_some_and(|p| !p.is_empty()))
+            {
+                return check(
+                    false,
+                    format!(
+                        "Report {} ({}) prohibits required field {name}",
+                        requirement.id, requirement.role
+                    ),
+                );
+            }
+        }
+    }
+    if requirement.role == "learning_series" {
+        check(
+            !requirement.definitions.is_empty(),
+            format!(
+                "Report {} (learning_series) requires an exact metric definition for definition_ref",
+                requirement.id
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 fn resolve_from_pins(contract: &Value, requirement: &Requirement, pin: &Value) -> Result<Value> {
     check(
         requirement.definitions.contains(pin),
@@ -693,6 +752,9 @@ pub fn bind_profile(db: &Connection, profile: &mut Value) -> Result<()> {
             "Invalid reporting selector",
         )?;
         let contract = resolve(db, "report_contract", pin)?;
+        for requirement in effective(&contract) {
+            validate_requirement_shape(&requirement)?;
+        }
         let kind = contract["definition"]["output_kind"].as_str().unwrap_or("");
         if kind == "model" {
             check(
@@ -1039,7 +1101,15 @@ pub(crate) fn has_catalog_outputs(profile: &Value) -> bool {
 
 pub fn validate_new_admission(spec: &Value) -> Result<()> {
     let p = &spec["profile"];
-    require(!has_catalog_outputs(p)||p["reporting_policy"]==POLICY,"report_profile_legacy","New scientific Jobs require a reporting-ready Profile revision; accepted Jobs retain their contract",409)
+    require(!has_catalog_outputs(p)||p["reporting_policy"]==POLICY,"report_profile_legacy","New scientific Jobs require a reporting-ready Profile revision; accepted Jobs retain their contract",409)?;
+    for (id, kind) in p["outputs"].as_object().into_iter().flatten() {
+        if let Some(contract) = selected(p, &json!({"id":id,"kind":kind})) {
+            for requirement in effective(contract) {
+                validate_requirement_shape(&requirement)?;
+            }
+        }
+    }
+    Ok(())
 }
 fn selected<'a>(profile: &'a Value, entity: &Value) -> Option<&'a Value> {
     profile["reporting_pins"]
@@ -1051,22 +1121,13 @@ pub(crate) fn validate_input_capacity(db: &Connection, spec: &Value) -> Result<(
     if profile["reporting_policy"] != POLICY || !has_catalog_outputs(profile) {
         return Ok(());
     }
-    let builtin: Vec<_> = builtins("report_contract")
-        .iter()
-        .flat_map(effective)
-        .collect();
     let mut count = None;
     for (output, kind) in profile["outputs"].as_object().into_iter().flatten() {
         let Some(contract) = selected(profile, &json!({"id":output,"kind":kind})) else {
             continue;
         };
         for report in effective(contract).into_iter().filter(|r| r.required) {
-            let schemas = std::iter::once(&report.schema).chain(
-                builtin
-                    .iter()
-                    .find(|r| r.role == report.role)
-                    .map(|r| &r.schema),
-            );
+            let schemas = std::iter::once(&report.schema).chain(common_report_schema(&report.role));
             let limit = schemas
                 .clone()
                 .filter_map(|schema| schema["properties"]["inputs"]["maxItems"].as_u64())
@@ -1259,12 +1320,8 @@ pub fn validate_reports(
         )?;
         contracts::validate(&r.schema, &report["data"])
             .map_err(|e| Error::new("report_schema", format!("{}: {}", r.id, e.message), 400))?;
-        if let Some(base) = builtins("report_contract")
-            .iter()
-            .flat_map(effective)
-            .find(|b| b.role == r.role)
-        {
-            contracts::validate(&extensible_shape(&base.schema), &report["data"]).map_err(|e| {
+        if let Some(common) = common_report_schema(&r.role) {
+            contracts::validate(common, &report["data"]).map_err(|e| {
                 Error::new("report_schema", format!("{}: {}", r.id, e.message), 400)
             })?;
         }

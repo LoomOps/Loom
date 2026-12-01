@@ -35,6 +35,12 @@ Returned `effective_requirements`, `definition_pins`, `resolved_adaptations` and
 fields. For derivation, use `base_ref`, new requirements and adaptations. Existing
 metadata-template schema intersection rules remain separate.
 
+Contracts with a built-in report role must allow its common required fields.
+For `learning_series`, allow `definition_ref` in the report data and pin exact
+metric definitions in the requirement's `definitions`. Contract validation,
+Profile binding and new submission reject a requirement that blocks a
+common required field or leaves a learning metric unpinned.
+
 ## Bind the Profile
 
 Set `reporting.contracts` using `dataset`, `model`, `experiment` or

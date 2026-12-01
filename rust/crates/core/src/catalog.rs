@@ -1181,11 +1181,12 @@ impl Application {
             !self.read_only && actor.scopes.iter().any(|s| s == "submit"),
         );
         crate::query::project_queue_types(&mut queue);
-        let ids: std::collections::BTreeSet<_> = ["entries", "logical_entries"]
-            .iter()
-            .flat_map(|key| queue[*key].as_array().into_iter().flatten())
-            .filter_map(|entry| entry["id"].as_str())
-            .collect();
+        let ids: std::collections::BTreeSet<_> =
+            ["entries", "logical_entries", "attention_entries"]
+                .iter()
+                .flat_map(|key| queue[*key].as_array().into_iter().flatten())
+                .filter_map(|entry| entry["id"].as_str())
+                .collect();
         let selected: Vec<_> = ids
             .into_iter()
             .map(|id| json!({"native_ref":{"kind":"job","identity":{"id":id}}}))

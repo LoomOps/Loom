@@ -100,14 +100,14 @@ pub fn event(db: &Connection, record: &Record, code: &str) -> Result<()> {
                 root
             ],
         )?;
+        if matches!(code, "failed" | "interrupted" | "result_failed") {
+            crate::plans::finish(db, &root)?;
+        }
         if inserted == 0 {
             return Ok(());
         }
         if matches!(code, "complete" | "cancelled") && crate::plans::finish(db, &root)? {
             return Ok(());
-        }
-        if matches!(code, "failed" | "interrupted" | "result_failed") {
-            crate::plans::finish(db, &root)?;
         }
         if code == "complete" {
             let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM execution_memberships n JOIN jobs j ON j.id=n.job WHERE n.root=? AND j.state!='complete')",[&root],|r|r.get(0))?;

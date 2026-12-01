@@ -547,7 +547,7 @@ pub(crate) fn finish(db: &Connection, root: &str) -> Result<bool> {
         for member in &members {
             if matches!(
                 member["state"].as_str(),
-                Some("queued" | "ready" | "blocked")
+                Some("queued" | "ready" | "blocked" | "paused")
             ) {
                 let id = member["id"].as_str().unwrap();
                 let row = jobs::load(db, id)?;
@@ -612,6 +612,18 @@ pub(crate) fn finish(db: &Connection, root: &str) -> Result<bool> {
     db.execute(
         "UPDATE job_workflows SET state=? WHERE id=?",
         params![terminal, root],
+    )?;
+    // While a plan is terminal, no member can claim or resume a recovery.
+    // Retain failure and Attempt receipts and release unreachable work.
+    db.execute(
+        "UPDATE recovery SET state='closed',token=NULL,deadline=NULL,hard_deadline=NULL,updated=?
+         WHERE state IN ('waiting','claimed','pending','executing','deferred') AND
+               job IN (SELECT job FROM execution_memberships WHERE root=?)",
+        params![now(), root],
+    )?;
+    db.execute(
+        "DELETE FROM result_outbox WHERE job IN (SELECT job FROM execution_memberships WHERE root=?)",
+        [root],
     )?;
     db.execute("DELETE FROM output_edit_claims WHERE root=?", [root])?;
     db.execute(

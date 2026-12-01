@@ -145,11 +145,11 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.api.fixture['jobs'][entity['id']] = detail
         self.api.fixture['search_actions'] = {
             'dashboard_queue':{'entities':[entity],'revision':catalog['revision'],
-                               'queue':{'entries':[unit],'job_entries':[],'unit_entries':[unit]}},
+                               'queue':{'entries':[],'job_entries':[],'unit_entries':[],'attention_entries':[unit]}},
             'dashboard_page':{'entities':[],'revision':catalog['revision']},
             'dashboard_activity':{'days':[]},
         }
-        queue = "[...document.querySelectorAll('.pa-panel')].find(p=>p.querySelector('h2')?.textContent.startsWith('Unit Queue'))"
+        queue = "[...document.querySelectorAll('.pa-panel')].find(p=>p.querySelector('h2')?.textContent.startsWith('복구 필요'))"
         self.ui.top()
         self.wd('/refresh', {})
         self.ui.connect()
@@ -157,6 +157,7 @@ class WorkspaceBrowserTests(unittest.TestCase):
         queue_text = self.ui.js('return '+queue+'.textContent')
         self.assertNotIn('실행 가능', queue_text)
         self.assertNotIn('Generating clips', queue_text)
+        self.assertTrue(self.ui.js("return [...document.querySelectorAll('h2')].some(h=>h.textContent==='Unit Queue · 0')"))
         self.ui.route(entity['id'])
         self.ui.wait('return document.querySelector("#pa-content")?.textContent.includes("결과 등록 오류")')
         content = self.ui.js('return document.querySelector("#pa-content").textContent')

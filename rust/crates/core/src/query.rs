@@ -943,7 +943,47 @@ impl Application {
         let category = args["category"].as_str();
         let mode = args["execution_mode"].as_str();
         let consolidated = args["include_consolidated"] == true;
-        let identities=rows(&self.db,"WITH folded AS (SELECT DISTINCT json_extract(c.value,'$.job') id FROM jobs j,json_each(j.spec,'$._consolidation_sources') c JOIN jobs original ON original.id=json_extract(c.value,'$.job') WHERE j.state='complete' AND json_extract(j.result,'$.artifact_ready')=1 AND original.state='complete' AND original.attempt IS json_extract(c.value,'$.attempt')), candidates AS (SELECT j.id,j.created,CASE WHEN o.presentation IS NULL THEN j.spec ELSE json_patch(j.spec,json_object('presentation',json_patch(COALESCE(json_extract(j.spec,'$.presentation'),'{}'),o.presentation))) END spec,0 workflow FROM jobs j LEFT JOIN research_overlays o ON o.kind='job' AND o.id=j.id WHERE NOT EXISTS(SELECT 1 FROM execution_units u WHERE u.id=j.id) AND (? OR NOT EXISTS(SELECT 1 FROM folded f WHERE f.id=j.id)) UNION ALL SELECT w.id,w.created,CASE WHEN o.presentation IS NULL THEN w.request ELSE json_patch(w.request,json_object('presentation',json_patch(COALESCE(json_extract(w.request,'$.presentation'),'{}'),o.presentation))) END,1 FROM job_workflows w LEFT JOIN research_overlays o ON o.kind='job' AND o.id=w.id WHERE (EXISTS(SELECT 1 FROM research_jobs r WHERE r.id=w.id) OR NOT EXISTS(SELECT 1 FROM execution_memberships n WHERE n.root=w.id)) UNION ALL SELECT h.id,COALESCE(json_extract(h.body,'$.record.created'),json_extract(h.body,'$.entity.created'),json_extract(h.body,'$.entity.properties.created_at'),0),COALESCE(json_extract(h.body,'$.record.spec'),json_extract(h.body,'$.entity.properties'),'{}'),2 FROM history_records h WHERE h.rowid IN(SELECT max(rowid) FROM history_records WHERE kind='job_view' AND source IN ('queue','loom-ops') GROUP BY id) AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.id=h.id) AND NOT EXISTS(SELECT 1 FROM job_workflows w WHERE w.id=h.id)) SELECT id,workflow FROM candidates WHERE (?='all' OR COALESCE(json_extract(spec,'$.presentation.scope'),json_extract(spec,'$.scope'),CASE WHEN json_extract(spec,'$.kind')='cpu.smoke' THEN 'operations' ELSE 'research' END)=?) AND (? IS NULL OR COALESCE(json_extract(spec,'$.category'),'other')=?) AND (? IS NULL OR json_extract(spec,'$.execution_mode')=?) ORDER BY created DESC,id LIMIT ? OFFSET ?",&[&consolidated,&view,&view,&category,&category,&mode,&mode,&limit,&offset])?;
+        // Expand each completed Job's frozen sources before looking up the exact source Job.
+        // Materialize the set once for all candidate rows.
+        let identities = rows(
+            &self.db,
+            "WITH folded AS MATERIALIZED (
+                SELECT DISTINCT json_extract(c.value,'$.job') id
+                FROM jobs j
+                CROSS JOIN json_each(j.spec,'$._consolidation_sources') c
+                CROSS JOIN jobs original ON original.id=json_extract(c.value,'$.job')
+                WHERE j.state='complete' AND json_extract(j.result,'$.artifact_ready')=1
+                    AND original.state='complete' AND original.attempt IS json_extract(c.value,'$.attempt')
+            ), candidates AS (
+                SELECT j.id,j.created,CASE WHEN o.presentation IS NULL THEN j.spec ELSE
+                    json_patch(j.spec,json_object('presentation',json_patch(COALESCE(json_extract(j.spec,'$.presentation'),'{}'),o.presentation)))
+                    END spec,0 workflow
+                FROM jobs j LEFT JOIN research_overlays o ON o.kind='job' AND o.id=j.id
+                WHERE NOT EXISTS(SELECT 1 FROM execution_units u WHERE u.id=j.id)
+                    AND (? OR NOT EXISTS(SELECT 1 FROM folded f WHERE f.id=j.id))
+                UNION ALL
+                SELECT w.id,w.created,CASE WHEN o.presentation IS NULL THEN w.request ELSE
+                    json_patch(w.request,json_object('presentation',json_patch(COALESCE(json_extract(w.request,'$.presentation'),'{}'),o.presentation)))
+                    END,1
+                FROM job_workflows w LEFT JOIN research_overlays o ON o.kind='job' AND o.id=w.id
+                WHERE EXISTS(SELECT 1 FROM research_jobs r WHERE r.id=w.id)
+                    OR NOT EXISTS(SELECT 1 FROM execution_memberships n WHERE n.root=w.id)
+                UNION ALL
+                SELECT h.id,COALESCE(json_extract(h.body,'$.record.created'),json_extract(h.body,'$.entity.created'),json_extract(h.body,'$.entity.properties.created_at'),0),
+                    COALESCE(json_extract(h.body,'$.record.spec'),json_extract(h.body,'$.entity.properties'),'{}'),2
+                FROM history_records h
+                WHERE h.rowid IN(SELECT max(rowid) FROM history_records WHERE kind='job_view' AND source IN ('queue','loom-ops') GROUP BY id)
+                    AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.id=h.id)
+                    AND NOT EXISTS(SELECT 1 FROM job_workflows w WHERE w.id=h.id)
+            )
+            SELECT id,workflow FROM candidates
+            WHERE (?='all' OR COALESCE(json_extract(spec,'$.presentation.scope'),json_extract(spec,'$.scope'),
+                CASE WHEN json_extract(spec,'$.kind')='cpu.smoke' THEN 'operations' ELSE 'research' END)=?)
+                AND (? IS NULL OR COALESCE(json_extract(spec,'$.category'),'other')=?)
+                AND (? IS NULL OR json_extract(spec,'$.execution_mode')=?)
+            ORDER BY created DESC,id LIMIT ? OFFSET ?",
+            &[&consolidated, &view, &view, &category, &category, &mode, &mode, &limit, &offset],
+        )?;
         let mut items = vec![];
         for identity in identities {
             let id = identity["id"].as_str().unwrap_or("");
@@ -1073,14 +1113,23 @@ impl Application {
         compact: bool,
     ) -> Result<Value> {
         let mut entries = vec![];
+        let mut attention = vec![];
         let mut position = 0;
-        for row in rows(&self.db,"SELECT id FROM jobs WHERE id IN (SELECT id FROM jobs WHERE (state IN ('queued','blocked','preparing','ready','running','paused','processing') OR (state='result_failed' AND NOT EXISTS(SELECT 1 FROM recovery r WHERE r.job=jobs.id AND r.state='exhausted'))) UNION SELECT r.job FROM recovery r JOIN jobs j ON j.id=r.job WHERE r.state IN ('waiting','claimed','pending','executing') AND j.state IN ('failed','interrupted','result_failed')) ORDER BY COALESCE(queue_order,created),id",&[])? {
+        for row in rows(&self.db,"SELECT j.id,n.root FROM jobs j
+            LEFT JOIN execution_memberships n ON n.job=j.id
+            LEFT JOIN job_workflows p ON p.id=n.root AND json_type(p.request,'$.plan_revision')='integer'
+            LEFT JOIN recovery r ON r.job=j.id
+            WHERE j.state IN ('queued','blocked','preparing','ready','running','paused','processing')
+               OR (j.state IN ('failed','interrupted','result_failed')
+                   AND (p.id IS NULL OR p.state NOT IN ('complete','cancelled','failed'))
+                   AND (r.state IN ('waiting','claimed','pending','executing')
+                     OR (r.state='deferred' AND p.id IS NOT NULL)
+                     OR (j.state='result_failed' AND (r.state IS NULL OR r.state='deferred'))))
+            ORDER BY COALESCE(j.queue_order,j.created),j.id",&[])? {
             let id = row["id"].as_str().unwrap_or("");
             let record = jobs::load(&self.db, id)?;
             let ready = self.readiness(&record)?;
-            let parent: Option<String> = self.db.query_row(
-                "SELECT root FROM execution_memberships WHERE job=?", [id], |r| r.get(0)
-            ).optional()?;
+            let parent = &row["root"];
             let (stage, lane) = record.stage_and_lane();
             let state = record.aggregate.state;
             let waiting = matches!(state, JobState::Queued | JobState::Ready | JobState::Blocked);
@@ -1186,7 +1235,12 @@ impl Application {
                 .get("presentation")
                 .cloned()
                 .unwrap_or(json!({}));
-            entries.push(entry);
+            if matches!(recovery_reason, Some("recovery_deferred" | "recovery_required")) {
+                entry["attempt"] = json!(record.aggregate.fence.attempt.as_ref().map(|a| a.as_str()));
+                attention.push(entry);
+            } else {
+                entries.push(entry);
+            }
         }
         let paused=self.db.query_row("SELECT paused,reason,recorded FROM dispatch_control WHERE id=1",[],|r|Ok(json!({"paused":r.get::<_,i64>(0)?!=0,"reason":r.get::<_,Option<String>>(1)?,"recorded":r.get::<_,Option<f64>>(2)?})))?;
         let mut logical = vec![];
@@ -1207,6 +1261,11 @@ impl Application {
                 .iter()
                 .filter(|e| e["job_id"] == d["id"] || e["workflow"] == d["id"])
                 .collect();
+            if children.is_empty() && attention.iter().any(|e| {
+                e["job_id"] == d["id"] || e["workflow"] == d["id"]
+            }) {
+                continue;
+            }
             if children.is_empty() && !d["spec"]["plan_revision"].is_number() {
                 continue;
             }
@@ -1268,7 +1327,7 @@ impl Application {
             }
         }
         Ok(
-            json!({"entries":entries,"logical_entries":logical,"dispatch":paused,"queue_policy":{"preemption":false,"purpose_filters":"history only"}}),
+            json!({"entries":entries,"logical_entries":logical,"attention_entries":attention,"dispatch":paused,"queue_policy":{"preemption":false,"purpose_filters":"history only"}}),
         )
     }
     pub fn event_action(&mut self, actor: &Actor, action: &str, args: Value) -> Result<Value> {
@@ -1805,6 +1864,7 @@ fn failure_queue_reason(state: JobState, recovery: Option<&Value>) -> Option<&'s
         Some("pending") => "retry_delay",
         Some("deferred") => "recovery_deferred",
         Some("exhausted") => "recovery_exhausted",
+        Some("closed") => "recovery_closed",
         _ => "recovery_required",
     })
 }

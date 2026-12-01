@@ -722,6 +722,7 @@ pub fn is_heavy_read(r: &HttpRequest) -> bool {
             path,
             "/api/dashboard/resources" | "/api/dashboard/revision" | "/api/dashboard/shell"
         ))
+        || (r.method == "GET" && path == "/api/jobs")
         || r.path.starts_with("/api/items/")
         || r.path.starts_with("/api/files/")
         || r.path.starts_with("/api/logs/")
@@ -731,7 +732,7 @@ pub fn is_heavy_read(r: &HttpRequest) -> bool {
                 (
                     "results",
                     "search_items" | "item_files" | "read_file" | "get_file" | "read_report"
-                ) | ("jobs", "logs" | "read_log" | "search_logs")
+                ) | ("jobs", "list" | "logs" | "read_log" | "search_logs")
                     | (
                         "system",
                         "dashboard_page"

@@ -59,6 +59,10 @@ versions for work, history, outputs, software, software usage and Tasks. They re
 complete view during a refresh. Search input is debounced and superseded
 software queries can cancel their browser requests.
 
+Deferred execution or publication incidents are displayed under recovery
+attention. Job and Unit queues show work with a pending execution, plan or
+active reservation. Broad Job list reads use the bounded heavy-read lane.
+
 ## Interfaces
 
 | Boundary | Owning entry point | Input | Result / failure | Consumers |
