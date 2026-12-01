@@ -182,7 +182,14 @@ class SharingAdmission(Admission):
     def invites(self):
         self.check_device()
         rows,_=self.api.call('GET',self.invitepath)
-        return rows.get('invites',[]) if isinstance(rows,dict) else rows
+        if isinstance(rows,dict) and 'invites' in rows:
+            rows=rows['invites']
+        # Tailscale can serialize an empty invitation list as JSON null.
+        if rows is None:
+            return []
+        if not isinstance(rows,list) or any(not isinstance(row,dict) or not row.get('id') for row in rows):
+            raise ValueError('invalid_device_invitation_list')
+        return rows
 
     def members(self):
         invites=self.invites()

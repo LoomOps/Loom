@@ -1046,6 +1046,59 @@ fn selected<'a>(profile: &'a Value, entity: &Value) -> Option<&'a Value> {
         .get(format!("output:{}", entity["id"].as_str().unwrap_or("")).as_str())
         .or_else(|| profile["reporting_pins"].get(entity["kind"].as_str().unwrap_or("")))
 }
+pub(crate) fn validate_input_capacity(db: &Connection, spec: &Value) -> Result<()> {
+    let profile = &spec["profile"];
+    if profile["reporting_policy"] != POLICY || !has_catalog_outputs(profile) {
+        return Ok(());
+    }
+    let builtin: Vec<_> = builtins("report_contract")
+        .iter()
+        .flat_map(effective)
+        .collect();
+    let mut count = None;
+    for (output, kind) in profile["outputs"].as_object().into_iter().flatten() {
+        let Some(contract) = selected(profile, &json!({"id":output,"kind":kind})) else {
+            continue;
+        };
+        for report in effective(contract).into_iter().filter(|r| r.required) {
+            let schemas = std::iter::once(&report.schema).chain(
+                builtin
+                    .iter()
+                    .find(|r| r.role == report.role)
+                    .map(|r| &r.schema),
+            );
+            let limit = schemas
+                .clone()
+                .filter_map(|schema| schema["properties"]["inputs"]["maxItems"].as_u64())
+                .min();
+            if let Some(limit) = limit.filter(|_| {
+                schemas.clone().any(|schema| {
+                    schema["required"]
+                        .as_array()
+                        .is_some_and(|fields| fields.contains(&json!("inputs")))
+                })
+            }) {
+                let n = match count {
+                    Some(n) => n,
+                    None => {
+                        let n = crate::results::input_relations(db, &spec["params"])?.len() as u64;
+                        count = Some(n);
+                        n
+                    }
+                };
+                check(
+                    n <= limit,
+                    format!(
+                        "Report {} for output {output} accepts at most {limit} input relations; this Unit resolves {n}. Publish related inputs as a verified intermediate artifact and pin it.",
+                        report.id
+                    ),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_declaration(profile: &Value, entity: &Value) -> Result<()> {
     if profile["reporting_policy"] != POLICY {
         return Ok(());

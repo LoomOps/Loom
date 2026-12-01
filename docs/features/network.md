@@ -59,3 +59,6 @@ and refuses conflicting targets or a public private-ingress listener.
 An externally removed invitation enters the same revocation path as an explicit
 revoke. Local approval is removed before policy calls; managed SSH is disabled
 locally and cleanup failures remain retryable without restoring session access.
+For a successful Tailscale invitation listing, a JSON null represents an empty
+list. Other malformed listing responses surface a retryable error and preserve
+existing grants until a valid listing is available.

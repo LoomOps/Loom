@@ -54,6 +54,36 @@ class SharingTests(unittest.TestCase):
         self.assertFalse(any('/user-invites' in p or '/authorized' in p for _,p,_,_ in self.api.calls))
         self.assertEqual(self.a.members()[0]['loginName'],'actual@example.test')
         self.assertNotIn('inviteUrl',json.dumps(self.a.members()))
+
+    def test_null_invite_list_allows_first_invitation_and_empty_member_list(self):
+        call=self.api.call
+        for body in (None,{'invites':None}):
+            with self.subTest(body=body):
+                with patch.object(self.api,'call',side_effect=lambda method,path,*args,**kwargs:
+                    (body,{}) if method=='GET' and path==self.a.invitepath else call(method,path,*args,**kwargs)):
+                    self.assertEqual(self.a.members(),[])
+                    if body is None:
+                        self.a.request(self.user)
+                        self.a.tick()
+                        self.assertEqual(self.row()['state'],'invited')
+                        self.assertIsNone(self.row()['error'])
+                        self.assertEqual(len(self.api.shares),1)
+
+    def test_invalid_invite_list_preserves_existing_grant(self):
+        self.ready()
+        key=self.row()['id']
+        call=self.api.call
+        for body in ({}, {'invites':'unexpected'}, [None], [{}]):
+            with self.subTest(body=body):
+                self.a.update(key,next_attempt=0)
+                count=len(self.api.calls)
+                with patch.object(self.api,'call',side_effect=lambda method,path,*args,**kwargs:
+                    (body,{}) if method=='GET' and path==self.a.invitepath else call(method,path,*args,**kwargs)):
+                    self.a.tick()
+                self.assertEqual(self.row()['state'],'ready')
+                self.assertEqual(self.row()['error'],'invalid_device_invitation_list')
+                self.assertFalse(any(method in ('POST','DELETE') for method,*_ in self.api.calls[count:]))
+
     def test_existing_native_admin_and_approved_identity_cannot_request_share(self):
         self.config['admins']=[{'issuer':'https://private.test/identity','subject':'tailscale:owner@example.test'}]
         for email in [' Owner@Example.Test ', 'native@example.test']:

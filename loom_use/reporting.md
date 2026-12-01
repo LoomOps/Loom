@@ -100,6 +100,9 @@ Profile. Publication compares report data with those accepted values.
 Submission freezes effective coverage and evidence. New scientific submissions
 through legacy Profiles return `report_profile_legacy`; register a reporting-ready
 Profile revision. Accepted legacy execution retains its original contract.
+For required reports with an input-list bound, admission checks the inputs that
+resolve to catalog relations. If the bound is exceeded, publish a verified
+intermediate artifact for related inputs and pin that artifact in the final Unit.
 
 ## Produce
 

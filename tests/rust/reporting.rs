@@ -20,6 +20,29 @@ fn registered(f: &mut Fixture, id: &str, definition: Value) -> Value {
 fn data() -> Value {
     json!({"inputs":[],"members":[{"id":"e1","split":"train","source":"demo0"}],"count":1,"split_counts":{"train":1},"invalid_values":0})
 }
+#[test]
+fn reporting_input_capacity_checks_the_accepted_membership_count() {
+    let mut f = Fixture::new();
+    let contract = builtin(&mut f, "loom.report.dataset");
+    let mut spec = json!({
+        "profile":{"reporting_policy":reporting::POLICY,"outputs":{"data":"dataset"},
+            "reporting_pins":{"output:data":contract}},
+        "params":{}
+    });
+    for n in 0..64 {
+        spec["params"][format!("episode_{n}")] =
+            json!({"artifact":{"id":format!("input-{n}"),"revision":1},"member":"episode.tar"});
+    }
+    assert!(reporting::validate_input_capacity(&f.app.db, &spec).is_ok());
+    spec["params"]["parent_dataset"] = json!({"artifact":{"id":"parent","revision":1}});
+    let error = reporting::validate_input_capacity(&f.app.db, &spec).unwrap_err();
+    assert_eq!(error.code, "report_contract");
+    assert!(
+        error
+            .message
+            .contains("at most 64 input relations; this Unit resolves 65")
+    );
+}
 fn fixture_report(
     f: &mut Fixture,
     contract: &Value,

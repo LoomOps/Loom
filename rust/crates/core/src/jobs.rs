@@ -1353,7 +1353,8 @@ fn validate_new_execution(db: &Connection, spec: &Value) -> Result<()> {
         "Pin a Task revision before running a Profile that publishes to the research Catalog",
         400,
     )?;
-    crate::reporting::validate_catalog_admission(db, spec)
+    crate::reporting::validate_catalog_admission(db, spec)?;
+    crate::reporting::validate_input_capacity(db, spec)
 }
 
 pub(crate) fn admit_node(
