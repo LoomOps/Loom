@@ -121,9 +121,11 @@
       catalogEntities = new Map((catalog.all_entities||catalog.entities).map(entity => [entity.id, entity]));
       emit('pai-catalog-data', {catalog, connected: true});
       window.dispatchEvent(new Event('pai-auth-restored'));
+      const firstDisplay = frame.hidden;
       catalogLoaded = true;
       frame.hidden = false;
       access.hidden = true;
+      if (firstDisplay) emit('pai-resource-probe');
       scheduleRevision();
     } catch (error) {
       if (signal.aborted) return;
@@ -177,11 +179,11 @@
         if (error.status !== 404) throw error;
         resources = await read('/api/dashboard/resources', signal);
       }
-      if (!signal.aborted && resourceInterest === scope) emit('pai-resource-data', {resources: {...resources, host:loomHost(resources.host)}});
+      if (!signal.aborted && resourceInterest === scope) emit('pai-resource-data', {scope, resources: {...resources, host:loomHost(resources.host)}});
     } catch (error) {
       if (signal.aborted) return;
       if (authError(error)) return reset('현재 credential로 다시 연결해 주세요.');
-      if (resourceInterest === scope) emit('pai-resource-error', {status: error.status});
+      if (resourceInterest === scope) emit('pai-resource-error', {scope, status: error.status});
       delay = 10000;
     } finally {
       resourceBusy = false;
@@ -483,7 +485,9 @@
     } else if (['loom-access-request','loom-access-decision','loom-share-revoke','loom-token-issue','loom-token-revoke','loom-ssh-change'].includes(message.type)) {
       accessAdmin(message);
     } else if (message.type === 'pai-resource-interest') {
-      resourceInterest = ['inspector','storage','host'].includes(message.scope) ? message.scope : message.active === true ? 'inspector' : null;
+      const scope = ['inspector','storage','host'].includes(message.scope) ? message.scope : null;
+      if (scope === resourceInterest) return;
+      resourceInterest = scope;
       resources();
     } else if (message.type === 'pai-catalog-ready' || message.type === 'pai-catalog-refresh') {
       showBuild(buildInfo);
@@ -515,6 +519,7 @@
     }
   });
   window.addEventListener('online', refreshCatalog);
+  frame.addEventListener('load', () => emit('pai-resource-probe'));
   document.addEventListener('visibilitychange', () => {
     resources();
     if (!document.hidden && signedIn()) {refreshCatalog();updates();}
@@ -557,8 +562,8 @@
         retry.hidden = false; access.hidden = false; return;
       }
       status.textContent = '연결 중';
-      await refreshCatalog();
       resources();
+      await refreshCatalog();
       scheduleRevision();
       updates();
     }).catch(() => { access.hidden = false; status.textContent = '연결 설정을 읽을 수 없습니다.';retry.hidden=false; });

@@ -2417,7 +2417,7 @@ function resNum(v,d=1){return Number.isFinite(v)?v.toLocaleString(&#x27;en-US&#x
 function resGiB(v){return Number.isFinite(v)?resNum(v/1073741824):&#x27;—&#x27;;}
 function resTime(v){const n=queueMillis(v);return n===null?&#x27;—&#x27;:new Intl.DateTimeFormat(&#x27;sv-SE&#x27;,{timeZone:&#x27;Asia/Seoul&#x27;,year:&#x27;numeric&#x27;,month:&#x27;2-digit&#x27;,day:&#x27;2-digit&#x27;,hour:&#x27;2-digit&#x27;,minute:&#x27;2-digit&#x27;,second:&#x27;2-digit&#x27;,hour12:false}).format(n)+&#x27; KST&#x27;;}
 function resBar(v){return `&lt;div class=&quot;pa-resource-meter&quot;&gt;&lt;i style=&quot;width:${Number.isFinite(v)?Math.max(0,Math.min(100,v)):0}%&quot;&gt;&lt;/i&gt;&lt;/div&gt;`;}
-function resStatus(s){return s?.status===&#x27;ok&#x27;?&#x27;&#x27;:`&lt;span class=&quot;pa-resource-stale&quot;&gt;${s?.status===&#x27;stale&#x27;?&#x27;이전 값&#x27;:s?.status===&#x27;warming&#x27;?&#x27;샘플 준비 중&#x27;:&#x27;수집 불가&#x27;}&lt;/span&gt;`;}
+function resStatus(s){return s?.status===&#x27;ok&#x27;||!s?.status&amp;&amp;!resourceError?&#x27;&#x27;:`&lt;span class=&quot;pa-resource-stale&quot;&gt;${s?.status===&#x27;stale&#x27;?&#x27;이전 값&#x27;:s?.status===&#x27;warming&#x27;?&#x27;샘플 준비 중&#x27;:&#x27;수집 불가&#x27;}&lt;/span&gt;`;}
 function resCard(title,s,body,thermal=&#x27;&#x27;){return `&lt;article class=&quot;pa-resource-card&quot;&gt;&lt;header&gt;&lt;span&gt;${esc(title)} ${resStatus(s)}&lt;/span&gt;${thermal}&lt;/header&gt;${body}&lt;small class=&quot;pa-resource-stamp&quot;&gt;${s?.status!==&#x27;ok&#x27;&amp;&amp;s?.observed_at?&#x27;마지막 계측 &#x27;+resTime(s.observed_at):&#x27;&#x27;}&lt;/small&gt;&lt;/article&gt;`;}
 function resourceContents(){
  const s=resourceData?.sections||{},c=s.cpu?.data,m=s.memory?.data,g=s.gpus?.data,disks=s.storage?.data,l=s.leases?.data;
@@ -2426,10 +2426,10 @@ function resourceContents(){
  const gpu=(g?.length?g:[null]).map(v=&gt;resCard(v?`GPU ${v.index}`:&#x27;GPU&#x27;,s.gpus,`&lt;strong&gt;${resNum(v?.utilization_percent)}&lt;small&gt; %&lt;/small&gt;&lt;/strong&gt;${resBar(v?.utilization_percent)}${v?.name?`&lt;p&gt;${esc(v.name)}&lt;/p&gt;`:&#x27;&#x27;}&lt;p&gt;VRAM ${resNum(v?.used_MiB/1024,2)} / ${resNum(v?.total_MiB/1024)} GiB&lt;/p&gt;` ,`&lt;div class=&quot;pa-resource-thermal&quot;&gt;&lt;span&gt;${resNum(v?.temperature_C)} °C&lt;/span&gt;&lt;span aria-hidden=&quot;true&quot;&gt;·&lt;/span&gt;&lt;span aria-label=&quot;GPU 보드 전력&quot;&gt;${resNum(v?.power_W)} W&lt;/span&gt;&lt;/div&gt;`)).join(&#x27;&#x27;);
  const storage=(disks?.length?disks:[{path:&#x27;Storage&#x27;}]).map(v=&gt;resCard(v.path,{...s.storage,status:v.status||s.storage?.status},`&lt;strong&gt;${resGiB(v.used_bytes)}&lt;small&gt; / ${resGiB(v.total_bytes)} GiB&lt;/small&gt;&lt;/strong&gt;${resBar(v.total_bytes?100*v.used_bytes/v.total_bytes:null)}&lt;p&gt;사용량 · ${resNum(v.total_bytes?100*v.used_bytes/v.total_bytes:null)}%&lt;/p&gt;${v.mount||v.bulk_mount_present===false?`&lt;p&gt;${[v.mount,v.bulk_mount_present===false?&#x27;별도 마운트 미확인&#x27;:null].filter(Boolean).map(esc).join(&#x27; · &#x27;)}&lt;/p&gt;`:&#x27;&#x27;}`)).join(&#x27;&#x27;);
  const reservations=l?(l.registered.length?l.registered.map(x=&gt;`${catLink(x.job_id,x.label)} &lt;small&gt;${esc(x.resource)} × ${esc(x.units)}&lt;/small&gt;`).join(&#x27; · &#x27;):&#x27;현재 할당 없음&#x27;):&#x27;예약 상태 미확인&#x27;;
- return `&lt;div class=&quot;pa-resource-heading&quot;&gt;&lt;div&gt;&lt;b&gt;Inspector&lt;/b&gt;${catHostLabel(resourceData?.host||catalogData.host)}&lt;/div&gt;&lt;small&gt;${resourceError?&#x27;연결 끊김 · 마지막 계측 유지&#x27;:resourceData?&#x27;2초 갱신&#x27;:&#x27;연결 중&#x27;} · ${resourceData?resTime(resourceData.observed_at):&#x27;—&#x27;}&lt;/small&gt;&lt;/div&gt;&lt;div class=&quot;pa-resource-grid&quot;&gt;${cpu+ram+gpu+storage}&lt;/div&gt;&lt;div class=&quot;pa-resource-reservations&quot;&gt;&lt;b&gt;이 환경의 실행 슬롯&lt;/b&gt; ${reservations}${l?` · 대기 ${l.queued_jobs}건 · 조회 권한 내 작업`:&#x27;&#x27;}${l?.unregistered_reservations?` · 미등록 예약 ${l.unregistered_reservations}건`:&#x27;&#x27;} ${resStatus(s.leases)}&lt;/div&gt;`;
+ return `&lt;div class=&quot;pa-resource-heading&quot;&gt;&lt;div&gt;&lt;b&gt;Inspector&lt;/b&gt;${catHostLabel(resourceData?.host||catalogData.host)}&lt;/div&gt;&lt;small&gt;${resourceError?(resourceData?&#x27;연결 끊김 · 마지막 계측 유지&#x27;:&#x27;연결 끊김 · 다시 시도 중&#x27;):resourceData?&#x27;2초 갱신&#x27;:&#x27;연결 중&#x27;} · ${resourceData?resTime(resourceData.observed_at):&#x27;—&#x27;}&lt;/small&gt;&lt;/div&gt;&lt;div class=&quot;pa-resource-grid&quot;&gt;${cpu+ram+gpu+storage}&lt;/div&gt;&lt;div class=&quot;pa-resource-reservations&quot;&gt;&lt;b&gt;이 환경의 실행 슬롯&lt;/b&gt; ${reservations}${l?` · 대기 ${l.queued_jobs}건 · 조회 권한 내 작업`:&#x27;&#x27;}${l?.unregistered_reservations?` · 미등록 예약 ${l.unregistered_reservations}건`:&#x27;&#x27;} ${resStatus(s.leases)}&lt;/div&gt;`;
 }
 function resourcePanel(){return `&lt;section class=&quot;pa-resources&quot; aria-label=&quot;Inspector&quot; data-resource-panel&gt;${resourceContents()}&lt;/section&gt;`;}
-function resourceInterest(){const interested=root.querySelector(&#x27;[data-resource-panel]&#x27;)?&#x27;inspector&#x27;:root.querySelector(&#x27;.pa-finder&#x27;)?&#x27;storage&#x27;:root.querySelector(&#x27;.pa-sidebar-bottom&#x27;)?&#x27;host&#x27;:null;if(interested!==resourceInterested){resourceInterested=interested;parent.postMessage({type:&#x27;pai-resource-interest&#x27;,scope:interested,active:!!interested},&#x27;*&#x27;);}}
+function resourceInterest(force=false){const interested=root.querySelector(&#x27;[data-resource-panel]&#x27;)?&#x27;inspector&#x27;:root.querySelector(&#x27;.pa-finder&#x27;)?&#x27;storage&#x27;:root.querySelector(&#x27;.pa-sidebar-bottom&#x27;)?&#x27;host&#x27;:null;if(force||interested!==resourceInterested){resourceInterested=interested;parent.postMessage({type:&#x27;pai-resource-interest&#x27;,scope:interested},&#x27;*&#x27;);}}
 const renderBeforeResources=render;render=function(){renderBeforeResources();resourceInterest();};
 // Reconcile only the small telemetry subtree. Preserve unchanged reservation links,
 // node identities and scroll anchors instead of deleting the entire Inspector.
@@ -2476,7 +2476,7 @@ function patchResourceNode(current,next,keyed=false){
  while(current.childNodes.length&gt;fresh.length)current.lastChild.remove();
 }
 function refreshResourcePanel(el){const next=el.cloneNode(false);next.innerHTML=resourceContents();patchResourceNode(el,next);}
-window.addEventListener(&#x27;message&#x27;,e=&gt;{if(e.source!==parent||!e.data)return;if(e.data.type===&#x27;pai-resource-data&#x27;&amp;&amp;e.data.resources?.sections){resourceData=e.data.resources;resourceError=&#x27;&#x27;;if(resourceData.host){catalogData.host=resourceData.host;catHostRefresh(resourceData.host);}}else if(e.data.type===&#x27;pai-resource-error&#x27;){resourceError=&#x27;unavailable&#x27;;}else return;root.querySelectorAll(&#x27;[data-resource-panel]&#x27;).forEach(refreshResourcePanel);});
+
 
 // Descriptive metadata is source-owned; this renderer has no model/dataset IDs.
 function catSummary(e){return typeof e.summary===&#x27;string&#x27;&amp;&amp;e.summary.trim()?e.summary:[e.properties?.architecture,e.properties?.modality,e.properties?.method].filter(Boolean).join(&#x27; · &#x27;)||&#x27;설명 미기록&#x27;;}
@@ -2952,7 +2952,9 @@ function initActivityScroll(){
  for(const el of root.querySelectorAll(&#x27;.pa-activity-graph&#x27;)){
   if(activityGraphs.has(el)){activityGraphs.get(el).layout();continue;}
   const pane=el.closest(&#x27;[data-pane]&#x27;),view=()=&gt;activityView(pane?.dataset.pane);
-  const info={ready:false,width:0,timer:null};
+  const info={ready:false,width:0,left:0,timer:null};
+  const scrollLimit=()=&gt;Math.max(0,el.scrollWidth-el.clientWidth);
+  const scrollPosition=()=&gt;Math.max(0,Math.min(el.scrollLeft,scrollLimit()));
   const step=()=&gt;{
    const weeks=el.querySelectorAll(&#x27;.pa-activity-week&#x27;);
    return weeks.length&gt;1?weeks[1].offsetLeft-weeks[0].offsetLeft:19;
@@ -2960,10 +2962,10 @@ function initActivityScroll(){
   const save=()=&gt;{
    if(!info.ready||!el.clientWidth)return;
    const v=view();if(!v)return;
-   const pitch=step(),week=Math.floor(el.scrollLeft/pitch);
+   const pitch=step(),week=Math.floor(info.left/pitch);
    positionActivityYears(el,pitch);
    v.activityScrollDay=activityShift(el.dataset.activityStart,week*7);
-   v.activityScrollOffset=el.scrollLeft-week*pitch;
+   v.activityScrollOffset=info.left-week*pitch;
    const label=pane.querySelector(&#x27;[data-activity-range]&#x27;);
    const text=v.activityScrollDay+&#x27; — &#x27;+activityShift(v.activityScrollDay,Math.ceil(el.clientWidth/pitch)*7-1)+&#x27; · KST&#x27;;
    if(label&amp;&amp;label.textContent!==text)label.textContent=text;
@@ -2971,6 +2973,7 @@ function initActivityScroll(){
   info.layout=()=&gt;{
    const width=el.clientWidth,v=view();if(!width||!v)return;
    if(info.ready&amp;&amp;info.width===width){positionActivityYears(el,step());return;}
+   clearTimeout(info.timer);
    const start=Date.parse(el.dataset.activityStart+&#x27;T12:00:00Z&#x27;),pitch=step();
    if(v.activityScrollDay){
     el.scrollLeft=(Date.parse(v.activityScrollDay+&#x27;T12:00:00Z&#x27;)-start)/604800000*pitch+(v.activityScrollOffset||0);
@@ -2978,14 +2981,17 @@ function initActivityScroll(){
     const today=el.querySelector(&#x27;[data-activity-day=&quot;&#x27;+activityDate(Date.now())+&#x27;&quot;]&#x27;);
     if(today){const a=today.getBoundingClientRect(),b=el.getBoundingClientRect();el.scrollLeft+=a.left-b.left-width*.7;}
    }
-   info.ready=true;info.width=width;save();
+   info.left=scrollPosition();info.ready=true;info.width=width;save();
   };
-  const extend=()=&gt;{
+  const extend=direction=&gt;{
    if(!el.isConnected||!info.ready||!el.clientWidth)return;
-   const left=el.scrollLeft&lt;100,right=el.scrollLeft+el.clientWidth&gt;el.scrollWidth-100;
-   if(!left&amp;&amp;!right)return;
+   const limit=scrollLimit(),left=scrollPosition(),edge=Math.min(100,limit/4);
+   if(direction&lt;0?left&gt;=edge:limit-left&gt;=edge)return;
+   // Keep the restored date within both windows, including on wide screens.
+   const weeks=Math.min(52,Math.floor((limit-2*edge)/step()));
+   if(weeks&lt;1)return;
    const v=view();if(!v)return;save();
-   v.activityWindowEnd=activityShift(v.activityWindowEnd||activityShift(activityDate(Date.now()),182),left?-364:364);
+   v.activityWindowEnd=activityShift(v.activityWindowEnd||activityShift(activityDate(Date.now()),182),direction*weeks*7);
    const previous=state;let markup;
    try{state=v;markup=dashboardActivity();}finally{state=previous;}
    const template=document.createElement(&#x27;template&#x27;);template.innerHTML=markup;
@@ -3002,7 +3008,11 @@ function initActivityScroll(){
   };
   el.addEventListener(&#x27;scroll&#x27;,()=&gt;{
    if(!info.ready)return;
-   save();clearTimeout(info.timer);info.timer=setTimeout(extend,180);
+   // Assigning scrollLeft during layout also queues a scroll event.
+   const left=scrollPosition(),delta=left-info.left;
+   if(Math.abs(delta)&lt;.5)return;
+   info.left=left;save();clearTimeout(info.timer);
+   info.timer=setTimeout(()=&gt;extend(Math.sign(delta)),180);
   },{passive:true});
   activityGraphs.set(el,info);activityObserver.observe(el);info.layout();
  }
@@ -3469,10 +3479,26 @@ resourceContents = function() {
   if (resourceError === &#x27;denied&#x27;) return &#x27;&lt;p&gt;리소스 조회 권한이 없습니다.&lt;/p&gt;&#x27;;
   return loomResourceContents();
 };
+let resourceStorage = null;
 window.addEventListener(&#x27;message&#x27;, event =&gt; {
-  if (event.source !== parent || event.data?.type !== &#x27;pai-resource-error&#x27; || event.data.status !== 403) return;
-  resourceData = null;
-  resourceError = &#x27;denied&#x27;;
+  if (event.source !== parent || !event.data) return;
+  const {type, scope, resources, status} = event.data;
+  if (type === &#x27;pai-resource-probe&#x27;) return resourceInterest(true);
+  if (type === &#x27;pai-resource-data&#x27; &amp;&amp; resources?.sections) {
+    if (resources.host) {
+      catalogData.host = resources.host;
+      catHostRefresh(resources.host);
+    }
+    if (scope === &#x27;storage&#x27; || scope === &#x27;inspector&#x27;) resourceStorage = resources.sections.storage ?? null;
+    if (scope !== &#x27;inspector&#x27;) return;
+    resourceData = resources;
+    resourceError = &#x27;&#x27;;
+  } else if (type === &#x27;pai-resource-error&#x27;) {
+    if (status === 403 &amp;&amp; scope !== &#x27;host&#x27;) resourceStorage = null;
+    if (scope !== &#x27;inspector&#x27;) return;
+    if (status === 403) resourceData = null;
+    resourceError = status === 403 ? &#x27;denied&#x27; : &#x27;unavailable&#x27;;
+  } else return;
   for (const panel of root.querySelectorAll(&#x27;[data-resource-panel]&#x27;)) refreshResourcePanel(panel);
 });
 
@@ -5297,7 +5323,7 @@ function loomExplorerFolderStatus(folder){
 }
 function loomRebuildExplorer() {
   const nodes=new Map([[&#x27;storage&#x27;,{id:&#x27;storage&#x27;,name:&#x27;Data Storage&#x27;,folder:true}]]);
-  const observed=resourceData?.sections?.storage?.data;
+  const observed=resourceStorage?.data;
   const roots=new Set(Array.isArray(observed)?observed.map(item=&gt;item.path).filter(path=&gt;/^data\/[^/]+$/.test(path)):[]);
   if(catalogData.capabilities?.compact_lists){
     for(const path of [...roots].sort())nodes.set(&#x27;storage/&#x27;+path,{id:&#x27;storage/&#x27;+path,name:path,parent:&#x27;storage&#x27;,folder:true});
@@ -8907,9 +8933,11 @@ function loomCatalogProjection(catalog) {
       catalogEntities = new Map((catalog.all_entities||catalog.entities).map(entity => [entity.id, entity]));
       emit('pai-catalog-data', {catalog, connected: true});
       window.dispatchEvent(new Event('pai-auth-restored'));
+      const firstDisplay = frame.hidden;
       catalogLoaded = true;
       frame.hidden = false;
       access.hidden = true;
+      if (firstDisplay) emit('pai-resource-probe');
       scheduleRevision();
     } catch (error) {
       if (signal.aborted) return;
@@ -8963,11 +8991,11 @@ function loomCatalogProjection(catalog) {
         if (error.status !== 404) throw error;
         resources = await read('/api/dashboard/resources', signal);
       }
-      if (!signal.aborted && resourceInterest === scope) emit('pai-resource-data', {resources: {...resources, host:loomHost(resources.host)}});
+      if (!signal.aborted && resourceInterest === scope) emit('pai-resource-data', {scope, resources: {...resources, host:loomHost(resources.host)}});
     } catch (error) {
       if (signal.aborted) return;
       if (authError(error)) return reset('현재 credential로 다시 연결해 주세요.');
-      if (resourceInterest === scope) emit('pai-resource-error', {status: error.status});
+      if (resourceInterest === scope) emit('pai-resource-error', {scope, status: error.status});
       delay = 10000;
     } finally {
       resourceBusy = false;
@@ -9269,7 +9297,9 @@ function loomCatalogProjection(catalog) {
     } else if (['loom-access-request','loom-access-decision','loom-share-revoke','loom-token-issue','loom-token-revoke','loom-ssh-change'].includes(message.type)) {
       accessAdmin(message);
     } else if (message.type === 'pai-resource-interest') {
-      resourceInterest = ['inspector','storage','host'].includes(message.scope) ? message.scope : message.active === true ? 'inspector' : null;
+      const scope = ['inspector','storage','host'].includes(message.scope) ? message.scope : null;
+      if (scope === resourceInterest) return;
+      resourceInterest = scope;
       resources();
     } else if (message.type === 'pai-catalog-ready' || message.type === 'pai-catalog-refresh') {
       showBuild(buildInfo);
@@ -9301,6 +9331,7 @@ function loomCatalogProjection(catalog) {
     }
   });
   window.addEventListener('online', refreshCatalog);
+  frame.addEventListener('load', () => emit('pai-resource-probe'));
   document.addEventListener('visibilitychange', () => {
     resources();
     if (!document.hidden && signedIn()) {refreshCatalog();updates();}
@@ -9343,8 +9374,8 @@ function loomCatalogProjection(catalog) {
         retry.hidden = false; access.hidden = false; return;
       }
       status.textContent = '연결 중';
-      await refreshCatalog();
       resources();
+      await refreshCatalog();
       scheduleRevision();
       updates();
     }).catch(() => { access.hidden = false; status.textContent = '연결 설정을 읽을 수 없습니다.';retry.hidden=false; });

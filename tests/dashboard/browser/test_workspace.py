@@ -1422,6 +1422,27 @@ const done=arguments[arguments.length-1];
         self.assertFalse(ui.js("return document.querySelector('[data-resource-panel]').textContent.includes('계측 대기')"))
         self.assertTrue(ui.js("return document.querySelector('[data-resource-panel]').textContent.includes('20 / 100 GiB')"))
 
+    def test_inspector_recovers_a_missed_initial_subscription(self):
+        ui=self.ui
+        workspace=(server.PUBLIC/'workspace.html').read_text()
+        marker='// The top-level document is the only transport and credential owner.'
+        self.assertIn(marker,workspace)
+        workspace=workspace.replace(marker,"""window.addEventListener('message',event=>{
+          if(event.data?.type==='pai-resource-interest'&&!window.missedResourceInterest){
+            window.missedResourceInterest=true;event.stopImmediatePropagation();
+          }
+        });
+        """+marker,1)
+        with tempfile.TemporaryDirectory(prefix='loom-inspector-') as directory:
+            public=Path(directory)
+            (public/'workspace.html').write_text(workspace)
+            with patch.object(server,'PUBLIC',public):
+                ui.top()
+                self.wd('/refresh',{})
+                ui.wait("return window.missedResourceInterest===true")
+                ui.frame()
+                ui.wait("return document.querySelector('[data-resource-panel]')?.textContent.includes('/loom/data/0')")
+
     def test_queue_order_and_existing_hold_release_keep_controls_scoped(self):
         ui=self.ui
         entity,record=native('fixture-waiting')
@@ -1575,6 +1596,28 @@ const done=arguments[arguments.length-1];
         # right edge; only the previous year's label is pinned to the left.
         ui.wait("return !yearLabel.hidden&&Math.abs(yearLabel.getBoundingClientRect().left-graph.getBoundingClientRect().left-(boundary-graph.scrollLeft))<2")
         self.assertTrue(ui.js("return Number(pinnedYear.textContent)<Number(yearLabel.dataset.year)"))
+
+    def test_wide_activity_restores_without_paging_and_pans_at_both_edges(self):
+        ui=self.ui
+        ui.js("""const css=document.createElement('style');
+        css.textContent='#pai-studio .pa-activity-graph{width:1450px!important}';
+        document.head.append(css);""")
+        ui.wait("return document.querySelector('.pa-activity-graph').clientWidth===1450")
+        ui.click('[data-activity-period=today]')
+        ui.wait("""window.graph=document.querySelector('.pa-activity-graph');
+        return graph.clientWidth===1450 && /^[0-9]/.test(document.querySelector('[data-activity-range]').textContent)""")
+        initial=ui.js("return graph.dataset.activityStart")
+        time.sleep(.65)
+        self.assertEqual(ui.js("return graph.dataset.activityStart"),initial)
+        for direction in (-1,1):
+            ui.js("""window.oldStart=graph.dataset.activityStart;
+            graph.scrollLeft=arguments[0]<0?0:graph.scrollWidth;""",direction)
+            ui.wait("return graph.dataset.activityStart!==oldStart")
+            next_start=ui.js("return graph.dataset.activityStart")
+            self.assertEqual(next_start>ui.js("return oldStart"),direction>0)
+            time.sleep(.45)
+            self.assertEqual(ui.js("return graph.dataset.activityStart"),next_start)
+            self.assertTrue(ui.js("return graph.scrollLeft>0 && graph.scrollLeft<graph.scrollWidth-graph.clientWidth"))
 
     def test_card_surfaces_prepared_before_vertical_scroll(self):
         ui=self.ui
@@ -1958,6 +2001,7 @@ const done=arguments[arguments.length-1];
         old={'hostname':'old','status':'ok','observed_at':'2026-11-16T09:00:00Z','inventory':{'gpu_driver':'old-driver'}}
         ui.top();ui.js("document.querySelector('iframe').contentWindow.postMessage({type:'pai-resource-data',resources:{host:arguments[0],sections:{}}},'*')",fresh);ui.frame()
         ui.wait("return document.querySelector('.pa-sidebar-bottom').textContent.includes('new-driver')")
+        self.assertTrue(ui.js("return document.querySelector('[data-resource-panel]').textContent.includes('20 / 100 GiB')"))
         ui.top();ui.js("document.querySelector('iframe').contentWindow.postMessage({type:'pai-resource-data',resources:{host:arguments[0],sections:{}}},'*')",old);ui.frame()
         self.assertIn('new-driver',ui.js("return document.querySelector('.pa-sidebar-bottom').textContent"))
         self.assertNotIn('old-driver',ui.js("return document.querySelector('.pa-sidebar-bottom').textContent"))

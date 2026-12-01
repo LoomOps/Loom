@@ -181,10 +181,26 @@ resourceContents = function() {
   if (resourceError === 'denied') return '<p>리소스 조회 권한이 없습니다.</p>';
   return loomResourceContents();
 };
+let resourceStorage = null;
 window.addEventListener('message', event => {
-  if (event.source !== parent || event.data?.type !== 'pai-resource-error' || event.data.status !== 403) return;
-  resourceData = null;
-  resourceError = 'denied';
+  if (event.source !== parent || !event.data) return;
+  const {type, scope, resources, status} = event.data;
+  if (type === 'pai-resource-probe') return resourceInterest(true);
+  if (type === 'pai-resource-data' && resources?.sections) {
+    if (resources.host) {
+      catalogData.host = resources.host;
+      catHostRefresh(resources.host);
+    }
+    if (scope === 'storage' || scope === 'inspector') resourceStorage = resources.sections.storage ?? null;
+    if (scope !== 'inspector') return;
+    resourceData = resources;
+    resourceError = '';
+  } else if (type === 'pai-resource-error') {
+    if (status === 403 && scope !== 'host') resourceStorage = null;
+    if (scope !== 'inspector') return;
+    if (status === 403) resourceData = null;
+    resourceError = status === 403 ? 'denied' : 'unavailable';
+  } else return;
   for (const panel of root.querySelectorAll('[data-resource-panel]')) refreshResourcePanel(panel);
 });
 

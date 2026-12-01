@@ -36,7 +36,9 @@ function initActivityScroll(){
  for(const el of root.querySelectorAll('.pa-activity-graph')){
   if(activityGraphs.has(el)){activityGraphs.get(el).layout();continue;}
   const pane=el.closest('[data-pane]'),view=()=>activityView(pane?.dataset.pane);
-  const info={ready:false,width:0,timer:null};
+  const info={ready:false,width:0,left:0,timer:null};
+  const scrollLimit=()=>Math.max(0,el.scrollWidth-el.clientWidth);
+  const scrollPosition=()=>Math.max(0,Math.min(el.scrollLeft,scrollLimit()));
   const step=()=>{
    const weeks=el.querySelectorAll('.pa-activity-week');
    return weeks.length>1?weeks[1].offsetLeft-weeks[0].offsetLeft:19;
@@ -44,10 +46,10 @@ function initActivityScroll(){
   const save=()=>{
    if(!info.ready||!el.clientWidth)return;
    const v=view();if(!v)return;
-   const pitch=step(),week=Math.floor(el.scrollLeft/pitch);
+   const pitch=step(),week=Math.floor(info.left/pitch);
    positionActivityYears(el,pitch);
    v.activityScrollDay=activityShift(el.dataset.activityStart,week*7);
-   v.activityScrollOffset=el.scrollLeft-week*pitch;
+   v.activityScrollOffset=info.left-week*pitch;
    const label=pane.querySelector('[data-activity-range]');
    const text=v.activityScrollDay+' — '+activityShift(v.activityScrollDay,Math.ceil(el.clientWidth/pitch)*7-1)+' · KST';
    if(label&&label.textContent!==text)label.textContent=text;
@@ -55,6 +57,7 @@ function initActivityScroll(){
   info.layout=()=>{
    const width=el.clientWidth,v=view();if(!width||!v)return;
    if(info.ready&&info.width===width){positionActivityYears(el,step());return;}
+   clearTimeout(info.timer);
    const start=Date.parse(el.dataset.activityStart+'T12:00:00Z'),pitch=step();
    if(v.activityScrollDay){
     el.scrollLeft=(Date.parse(v.activityScrollDay+'T12:00:00Z')-start)/604800000*pitch+(v.activityScrollOffset||0);
@@ -62,14 +65,17 @@ function initActivityScroll(){
     const today=el.querySelector('[data-activity-day="'+activityDate(Date.now())+'"]');
     if(today){const a=today.getBoundingClientRect(),b=el.getBoundingClientRect();el.scrollLeft+=a.left-b.left-width*.7;}
    }
-   info.ready=true;info.width=width;save();
+   info.left=scrollPosition();info.ready=true;info.width=width;save();
   };
-  const extend=()=>{
+  const extend=direction=>{
    if(!el.isConnected||!info.ready||!el.clientWidth)return;
-   const left=el.scrollLeft<100,right=el.scrollLeft+el.clientWidth>el.scrollWidth-100;
-   if(!left&&!right)return;
+   const limit=scrollLimit(),left=scrollPosition(),edge=Math.min(100,limit/4);
+   if(direction<0?left>=edge:limit-left>=edge)return;
+   // Keep the restored date within both windows, including on wide screens.
+   const weeks=Math.min(52,Math.floor((limit-2*edge)/step()));
+   if(weeks<1)return;
    const v=view();if(!v)return;save();
-   v.activityWindowEnd=activityShift(v.activityWindowEnd||activityShift(activityDate(Date.now()),182),left?-364:364);
+   v.activityWindowEnd=activityShift(v.activityWindowEnd||activityShift(activityDate(Date.now()),182),direction*weeks*7);
    const previous=state;let markup;
    try{state=v;markup=dashboardActivity();}finally{state=previous;}
    const template=document.createElement('template');template.innerHTML=markup;
@@ -86,7 +92,11 @@ function initActivityScroll(){
   };
   el.addEventListener('scroll',()=>{
    if(!info.ready)return;
-   save();clearTimeout(info.timer);info.timer=setTimeout(extend,180);
+   // Assigning scrollLeft during layout also queues a scroll event.
+   const left=scrollPosition(),delta=left-info.left;
+   if(Math.abs(delta)<.5)return;
+   info.left=left;save();clearTimeout(info.timer);
+   info.timer=setTimeout(()=>extend(Math.sign(delta)),180);
   },{passive:true});
   activityGraphs.set(el,info);activityObserver.observe(el);info.layout();
  }

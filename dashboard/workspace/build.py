@@ -91,6 +91,8 @@ def build(original):
     inner = inner.replace("'등록된 작업의 예약 없음'", "'현재 할당 없음'")
     inner = replace_once(inner, "resCard(v.path,s.storage,", "resCard(v.path,{...s.storage,status:v.status||s.storage?.status},")
     inner = inner.replace("[{path:'data/0'},{path:'data/1'}]", "[{path:'Storage'}]")
+    inner = replace_once(inner, "return s?.status==='ok'?'':", "return s?.status==='ok'||!s?.status&&!resourceError?'':")
+    inner = replace_once(inner, "resourceError?'연결 끊김 · 마지막 계측 유지'", "resourceError?(resourceData?'연결 끊김 · 마지막 계측 유지':'연결 끊김 · 다시 시도 중')")
     # Missing identity/location fields are omitted, not pending measurements.
     inner = replace_once(inner, "<p>${esc(v?.name||'계측 대기')}</p>",
                          "${v?.name?`<p>${esc(v.name)}</p>`:''}")
@@ -150,7 +152,12 @@ def build(original):
     inner = inner[:model_filters_start] + inner[model_filters_end:]
 
     inner=replace_once(inner,"const interested=!!root.querySelector('[data-resource-panel]');","const interested=root.querySelector('[data-resource-panel]')?'inspector':root.querySelector('.pa-finder')?'storage':root.querySelector('.pa-sidebar-bottom')?'host':null;")
-    inner=replace_once(inner,"type:'pai-resource-interest',active:interested", "type:'pai-resource-interest',scope:interested,active:!!interested")
+    inner=replace_once(inner,"function resourceInterest(){", "function resourceInterest(force=false){")
+    inner=replace_once(inner,"if(interested!==resourceInterested)", "if(force||interested!==resourceInterested)")
+    inner=replace_once(inner,"type:'pai-resource-interest',active:interested", "type:'pai-resource-interest',scope:interested")
+    inner,n=re.subn(r"^window.addEventListener.*?e\.data\.type==='pai-resource-data'.*?$", "", inner, flags=re.MULTILINE)
+    if n != 1:
+        raise ValueError("Expected the synthetic workspace resource listener")
     inner=replace_once(inner,"const catKind=(k,includeDiscarded=false)=>catalogData.entities.filter(e=>e.kind===k&&(includeDiscarded||!catIsDiscarded(e)));","let catKind=(k,includeDiscarded=false)=>loomTaskItems(catalogData.entities.filter(e=>e.kind===k&&(includeDiscarded||!catIsDiscarded(e))),k);")
     inner=replace_once(inner,"return {page:e?.kind==='model'?", "return {page:e?.kind==='scenario'?'scenarios':e?.kind==='dependency'?'dependencies':e?.kind==='execution_profile'?'profiles':e?.kind==='component'?'components':e?.kind==='runtime'?'runtimes':e?.kind==='tool'?'tools':e?.kind==='model'?")
     inner=replace_once(inner,"const catEntity=id=>catalogData.entities.find(e=>e.id===id)||(typeof workStepRecord==='function'?workStepRecord(id):null);",

@@ -26,7 +26,7 @@ function loomExplorerFolderStatus(folder){
 }
 function loomRebuildExplorer() {
   const nodes=new Map([['storage',{id:'storage',name:'Data Storage',folder:true}]]);
-  const observed=resourceData?.sections?.storage?.data;
+  const observed=resourceStorage?.data;
   const roots=new Set(Array.isArray(observed)?observed.map(item=>item.path).filter(path=>/^data\/[^/]+$/.test(path)):[]);
   if(catalogData.capabilities?.compact_lists){
     for(const path of [...roots].sort())nodes.set('storage/'+path,{id:'storage/'+path,name:path,parent:'storage',folder:true});
